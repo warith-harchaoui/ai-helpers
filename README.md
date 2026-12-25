@@ -95,20 +95,36 @@ md2pdf  talk.md   # talk.pdf
 
 ## The same shape everywhere
 
-![How the AI Helpers suite fits together: seventeen helpers with one job each, on one shared foundation](https://raw.githubusercontent.com/warith-harchaoui/ai-helpers/main/assets/diagrams/how-it-works.png)
+![How the AI Helpers suite fits together: eighteen helpers with one job each, on one shared foundation](https://raw.githubusercontent.com/warith-harchaoui/ai-helpers/main/assets/diagrams/how-it-works.png)
 
 Learn one helper and you know how to drive the other seventeen. Each one exposes:
 
 - a **Python API**;
 - a **command line** built with click (os-helper, the foundation, ships none);
 - a **FastAPI HTTP server**;
-- an **MCP tool set** for AI agents, mounted at `/mcp` on that same server, so every tool is a route and the two never drift apart;
+- an **MCP tool set** for AI agents, mounted at `/mcp` on that same server via FastMCP (native `mcp` 2.x on Python 3.11+ and `fastmcp` 3.x on Python 3.10 — no more `fastapi-mcp` / `mcp<2.0` lock), so every tool is a route and the two never drift apart;
 - an installable **agent skill** for Claude Code or OpenCode;
 - where auditing the output in a browser helps, a small **GUI at `/gui`**, with no build step and no external call.
 
-Thirteen of the eighteen also ship a Dockerfile with a `docker-compose.yml` that brings the companion they need: MinIO for Bucket, a throwaway SFTP server for SFTP, Ollama for Standpoint and Best Engine, Qdrant and pgvector for ANN Router.
+Fourteen of the eighteen also ship a Dockerfile with a `docker-compose.yml` that brings the companion they need: MinIO for Bucket, a throwaway SFTP server for SFTP, Ollama for Standpoint and Best Engine, Qdrant and pgvector for ANN Router.
 
 Each repository carries a `TRIGGERS.md`: the full list of what should reach for that helper and what should leave it alone. It is mirrored into the skill; a test fails the moment the two copies disagree. Your agent learns when to call the helper; it also learns not to transcribe a spreadsheet.
+
+## MCP vs Code Mode vs PTC
+
+We measured the suite before following any hype: across all 18 helpers, there are **156 operational routes** (excluding `/health`, `/` and `/gui`) — an average of **8–9 MCP tools per helper** (from 2 for `vocal-helper` and 3 for `ann-router` up to 19 for `video-helper` and 15 for `youtube-helper`).
+
+| Approach | Problem it solves | Where it lives | Fit for one helper (2–19 tools) | Fit for the full suite (~156 tools) |
+|---|---|---|---|---|
+| **Standard MCP** (`FastMCP.from_fastapi` at `/mcp`) | Standardized interop with IDEs, CLIs and agents | Server (each helper) | **Best** — tiny schema footprint, zero code-execution sandbox | Verbose if all 18 servers are attached at once |
+| **Code Mode** (e.g. `FastMCP` `CodeMode` + Rust `pydantic-monty` sandbox) | *Too many tools* (hundreds/thousands of endpoints): collapses catalog into `search` + `get_schema` + `execute` | Server (sandbox) | **Overkill** — adds a sandbox and extra deps to compress 2–19 tools | **Worth it** behind one optional suite gateway |
+| **PTC** (Anthropic `allowed_callers: ["code_execution_..."]`) | *Too much intermediate data / round-trips*: loops and filters run inside a container | Client / orchestrator (not a helper server surface) | Already superseded locally by the **Python API + skill** | Useful in the orchestrator for batch loops |
+
+That is why:
+
+1. **Every helper keeps MCP at `/mcp`**, now powered by **FastMCP** (`fastmcp>=4,<5` on Python 3.11+ with `mcp` 2.x; `fastmcp>=3.4,<4` on Python 3.10) — replacing the unmaintained `fastapi-mcp` 0.4.0 and lifting the `mcp<2.0` cap everywhere.
+2. **No helper embeds its own Code Mode sandbox.** For multi-step composition, agents already have a better code surface: importing the Python API directly via `SKILL.md` / `TRIGGERS.md` (zero JSON round-trips, full types, no extra sandbox).
+3. **One optional suite-level Code Mode gateway** lives in [`gateway/`](gateway/), aggregating the active helpers behind a single `FastMCP` + `CodeMode(MontySandboxProvider)` endpoint with call budgets, memory ceilings and timeouts.
 
 ## Local-first, with the exceptions written down
 

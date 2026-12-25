@@ -95,21 +95,37 @@ md2pdf  talk.md   # talk.pdf
 
 ## Une même forme pour toutes
 
-![Comment ça marche : dix-sept briques AI Helpers à un travail chacune, sur un socle commun](https://raw.githubusercontent.com/warith-harchaoui/ai-helpers/main/assets/diagrams/how-it-works.fr.png)
+![Comment ça marche : dix-huit briques AI Helpers à un travail chacune, sur un socle commun](https://raw.githubusercontent.com/warith-harchaoui/ai-helpers/main/assets/diagrams/how-it-works.fr.png)
 
 Qui sait conduire une brique sait conduire les dix-sept autres. Chacune se commande de cinq façons :
 
 - depuis **Python**, en l'important comme une bibliothèque ;
 - depuis le **terminal**, par une commande écrite avec click (seul os-helper, le socle, n'en a pas) ;
 - par **HTTP**, grâce à un serveur FastAPI ;
-- depuis un **agent d'IA**, par le protocole MCP (*Model Context Protocol*, la norme qui laisse un agent appeler des outils). Les outils MCP sont montés à `/mcp` sur ce même serveur HTTP : chaque outil y reprend une adresse du serveur, si bien que les deux restent identiques ;
+- depuis un **agent d'IA**, par le protocole MCP (*Model Context Protocol*, la norme qui laisse un agent appeler des outils). Les outils MCP sont montés à `/mcp` sur ce même serveur HTTP via FastMCP (`mcp` 2.x natif sur Python 3.11+ et `fastmcp` 3.x sur Python 3.10, sans plus subir le verrou `fastapi-mcp` / `mcp<2.0`) : chaque outil y reprend une adresse du serveur, si bien que les deux restent identiques ;
 - par une **compétence d'agent** (*skill*) à installer dans Claude Code ou OpenCode.
 
 Quand un résultat gagne à être vérifié à l'œil, la brique ajoute une petite **interface web à `/gui`**. Elle tourne sur le même serveur, sans étape de construction ni appel extérieur.
 
-Treize briques sur dix-huit fournissent aussi un Dockerfile et un `docker-compose.yml`. Ce dernier démarre en plus le service dont la brique a besoin : MinIO pour Bucket, un serveur SFTP jetable pour SFTP, Ollama pour Standpoint et Best Engine, Qdrant et pgvector pour ANN Router.
+Quatorze briques sur dix-huit fournissent aussi un Dockerfile et un `docker-compose.yml`. Ce dernier démarre en plus le service dont la brique a besoin : MinIO pour Bucket, un serveur SFTP jetable pour SFTP, Ollama pour Standpoint et Best Engine, Qdrant et pgvector pour ANN Router.
 
 Chaque dépôt contient enfin un `TRIGGERS.md`. Ce fichier dresse la liste des situations où un agent appelle la brique, puis de celles où il la laisse tranquille. La compétence d'agent en garde une copie ; un test échoue dès que les deux copies divergent. Votre agent apprend ainsi quand appeler la brique ; il apprend aussi à ne pas transcrire un tableur.
+
+## MCP, Code Mode et PTC : pourquoi chaque brique garde MCP
+
+Nous avons mesuré la suite avant de céder à l'effet de mode : les 18 briques cumulent **156 routes opérationnelles** (hors `/health`, `/` et `/gui`), soit **8 à 9 outils MCP en moyenne par brique** (de 2 pour `vocal-helper` et 3 pour `ann-router` jusqu'à 19 pour `video-helper` et 15 pour `youtube-helper`).
+
+| Approche | Problème résolu | Où ça vit | Pour une brique (2–19 outils) | Pour toute la suite (~156 outils) |
+|---|---|---|---|---|
+| **MCP classique** (`FastMCP.from_fastapi` sur `/mcp`) | Interop standardisée avec les IDE, CLI et agents | Serveur (chaque brique) | **Idéal** : schémas légers, zéro sandbox à maintenir | Verbeux si les 18 serveurs sont branchés ensemble |
+| **Code Mode** (`FastMCP` `CodeMode` + sandbox Rust `pydantic-monty`) | *Trop d'outils* (centaines/milliers d'endpoints) : compresse le catalogue en `search` + `get_schema` + `execute` | Serveur (sandbox) | **Disproportionné** : ajoute une sandbox pour compresser 2 à 19 outils | **Pertinent** derrière une passerelle unique optionnelle |
+| **PTC** (*Programmatic Tool Calling*, `allowed_callers` Anthropic) | *Trop de données intermédiaires / d'allers-retours* : boucles et filtres dans un conteneur | Client / orchestrateur (pas un serveur de brique) | Déjà surpassé en local par **API Python + compétence** | Utile côté orchestrateur pour les boucles par lots |
+
+D'où trois décisions sobres :
+
+1. **Chaque brique garde son endpoint `/mcp`**, désormais propulsé par **FastMCP** (`fastmcp>=4,<5` sur Python 3.11+ avec `mcp` 2.x ; `fastmcp>=3.4,<4` sur Python 3.10), ce qui remplace `fastapi-mcp` 0.4.0 (abandonné) et lève le plafond `mcp<2.0`.
+2. **Aucune brique n'embarque de sandbox Code Mode.** Pour enchaîner plusieurs briques, un agent dispose déjà de la meilleure surface « code » : l'API Python importée directement grâce à `SKILL.md` et `TRIGGERS.md` (zéro aller-retour JSON, typage natif, aucune sandbox de plus).
+3. **Une seule passerelle Code Mode optionnelle** vit dans [`gateway/`](gateway/) : elle agrège les briques actives derrière un unique serveur `FastMCP` + `CodeMode(MontySandboxProvider)` avec plafonds d'appels, de mémoire et de durée.
 
 ## Vos données restent chez vous, sauf là où c'est écrit
 
@@ -143,7 +159,7 @@ cargo install md2star-rs   # md2star-rs, md2docx, md2pptx : sans Pandoc ni Pytho
 
 **Et la vitesse ?** Rust y gagne rarement. Nous l'avons mesuré avant que quiconque se fasse des idées : dans la diarisation de vocal-helper (l'étape qui attribue chaque passage à un locuteur), 99,8 % du temps passe dans ONNX Runtime. Rust appelle cette bibliothèque exactement comme Python ; une réécriture gagne donc 0,2 % au mieux. Sur le processeur d'un M2 Max, vocal-helper-rs transcrit même plus lentement que son jumeau Python : il lui faut 0,05 seconde par seconde d'audio, contre 0,022 à 0,028 pour Python. Chaque *crate* est comparée au Python qu'elle reprend ; vocal-helper-rs retrouve les probabilités de diarisation de Python à 1,9e-6 près.
 
-Le site raconte l'histoire complète, accélérateur par accélérateur : [la section Rust](https://deraison.ai/ai-helpers/index.fr.php#rust).
+Le site raconte l'histoire complète, accélérateur par accélérateur : [la section Rust](https://deraison.ai/ai-helpers/#rust).
 
 ## Les auteurs
 

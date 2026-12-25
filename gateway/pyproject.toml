@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-helpers-gateway"
+version = "0.1.0"
+description = "Optional suite-level Code Mode gateway aggregating multiple AI Helpers MCP servers behind one FastMCP + Monty sandbox endpoint."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "BSD-3-Clause" }
+authors = [
+    { name = "Warith HARCHAOUI", email = "warithmetics@deraison.ai" },
+]
+dependencies = [
+    "fastmcp[code-mode]>=4.0,<5",
+    "click>=8.1,<9",
+    "uvicorn>=0.35",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "httpx2>=2.0.0",
+]
+
+[project.scripts]
+ai-helpers-gateway = "ai_helpers_gateway:main"
+
+[tool.setuptools]
+py-modules = ["ai_helpers_gateway"]
